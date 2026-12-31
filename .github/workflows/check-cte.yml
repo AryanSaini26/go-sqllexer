@@ -1,0 +1,45 @@
+name: Check CTE scope and query metadata
+on:
+  push:
+    branches: [check/cte-lifetime]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ['1.25.x', '1.26.x', '1.27.x']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 3c7edaba4ecc449a1332f978420a2bbf31686374
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: ${{ matrix.go }}
+          cache: false
+      - name: Confirm regression against the parent
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/before" HEAD^
+          cp normalizer_test.go "$RUNNER_TEMP/before/"
+          cd "$RUNNER_TEMP/before"
+          if go test -run '^TestNormalizerTableMetadataExtraction$' . > results.log 2>&1; then echo "Expected the regression"; exit 1; fi
+          cat results.log
+          grep -q 'Nested_CTE' results.log
+      - name: Format, build and test
+        run: |
+          gofmt -d normalizer.go normalizer_test.go
+          go mod download
+          go mod verify
+          go build ./...
+          go vet ./...
+          go test ./...
+          go test -race ./...
+      - name: Run both upstream fuzz targets
+        run: |
+          go test -fuzz=FuzzNormalizer -fuzztime 60s
+          go test -fuzz=FuzzObfuscatorAndNormalizer -fuzztime 60s
