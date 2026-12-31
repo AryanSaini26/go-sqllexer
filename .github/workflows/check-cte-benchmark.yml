@@ -1,0 +1,36 @@
+name: Compare table metadata extraction
+on:
+  push:
+    branches: [check/cte-metadata]
+permissions:
+  contents: read
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 922491787a64eb3811986a876526e89370f48826
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27'
+          cache: false
+      - name: Check the signed change and compare table collection
+        run: |
+          git diff --exit-code HEAD^ HEAD -- go.mod go.sum LICENSE-3rdparty.csv
+          git diff --check HEAD^ HEAD
+          go test -race ./...
+          go test -run '^$' -bench=. -benchtime=1x ./... > "$RUNNER_TEMP/bench.txt"
+          tail -n 5 "$RUNNER_TEMP/bench.txt"
+          git worktree add --detach "$RUNNER_TEMP/before" HEAD^
+          sed -i 's/NewNormalizer(WithKeepSQLAlias(false))/NewNormalizer(WithKeepSQLAlias(false), WithCollectTables(true))/' normalizer_cte_bench_test.go
+          cp normalizer_cte_bench_test.go "$RUNNER_TEMP/before/"
+          for i in 1 2 3; do
+            echo Before
+            (cd "$RUNNER_TEMP/before" && go test -cpu=1 -run '^$' -bench '^BenchmarkCTENormalization$' -benchmem -benchtime=300ms .)
+            echo After
+            go test -cpu=1 -run '^$' -bench '^BenchmarkCTENormalization$' -benchmem -benchtime=300ms .
+          done
